@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Unity.Netcode;
 using UnityEngine;
 
@@ -106,6 +107,29 @@ namespace ITKamianets.Engine.Net
 
 	public static class NetRules
 	{
+		/// <summary>Events named <c>net.*</c> belong to the session itself. Only the host may send them; the host drops them from clients.</summary>
+		public static bool IsReservedEvent(string eventName) => eventName != null && eventName.StartsWith("net.", StringComparison.Ordinal);
+
+		/// <summary>Bytes Netcode's <c>WriteValueSafe(string)</c> needs: a length and two bytes a character.</summary>
+		public static int StringSize(string text) => 4 + (text?.Length ?? 0) * 2;
+
+		/// <summary>The players in <paramref name="before"/> whose id is not in <paramref name="after"/>.</summary>
+		public static List<NetPlayer> Departed(IReadOnlyList<NetPlayer> before, IReadOnlyList<NetPlayer> after)
+		{
+			var left = new List<NetPlayer>();
+			if (before == null) return left;
+			foreach (var player in before)
+			{
+				if (player == null) continue;
+				var stays = false;
+				if (after != null)
+					foreach (var other in after)
+						if (other != null && other.Id == player.Id) { stays = true; break; }
+				if (!stays) left.Add(player);
+			}
+			return left;
+		}
+
 		/// <summary>Two builds can play together when they are the same game and the same major.minor version.</summary>
 		public static bool Compatible(string gameA, string versionA, string gameB, string versionB)
 		{
@@ -127,6 +151,21 @@ namespace ITKamianets.Engine.Net
 			port = defaultPort;
 			if (string.IsNullOrWhiteSpace(text)) return false;
 			var s = text.Trim();
+			if (s[0] == '[')
+			{
+				// [ipv6] or [ipv6]:port
+				var close = s.IndexOf(']');
+				if (close <= 1) return false;
+				var rest = s.Substring(close + 1);
+				if (rest.Length > 0)
+				{
+					if (rest[0] != ':' || !ushort.TryParse(rest.Substring(1), out port) || port == 0) return false;
+				}
+				s = s.Substring(1, close - 1);
+				if (s.IndexOf(' ') >= 0 || s.IndexOf('[') >= 0 || s.IndexOf(']') >= 0) return false;
+				address = s;
+				return true;
+			}
 			var colon = s.LastIndexOf(':');
 			if (colon > 0 && s.IndexOf(':') == colon)
 			{

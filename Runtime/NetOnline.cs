@@ -15,7 +15,9 @@ namespace ITKamianets.Engine.Net
 	public static class NetOnline
 	{
 		static ISession _session;
-		static bool _initialised;
+		// Bumped by every Close. A host or join that finishes after it belongs to a game the player already left.
+		static int _attempt;
+		static bool _busy;
 
 		public static string Describe(Exception exception)
 		{
@@ -27,39 +29,57 @@ namespace ITKamianets.Engine.Net
 
 		static async Task EnsureSignedIn()
 		{
-			if (!_initialised)
-			{
-				await UnityServices.InitializeAsync();
-				_initialised = true;
-			}
+			// Ask the services themselves: a static flag goes stale when Domain Reload is off or initialisation failed half way.
+			if (UnityServices.State == ServicesInitializationState.Uninitialized) await UnityServices.InitializeAsync();
+			while (UnityServices.State == ServicesInitializationState.Initializing) await Task.Yield();
+			if (UnityServices.State != ServicesInitializationState.Initialized) throw new InvalidOperationException("Online play is not available.");
 			if (!AuthenticationService.Instance.IsSignedIn) await AuthenticationService.Instance.SignInAnonymouslyAsync();
 		}
 
 		/// <summary>Opens an online game. On success <see cref="NetSession.JoinCode"/> holds the code to share.</summary>
 		public static async Task<bool> HostAsync(NetSession net)
 		{
+			if (_busy) return false;
+			_busy = true;
+			var attempt = ++_attempt;
 			try
 			{
 				await EnsureSignedIn();
+				if (attempt != _attempt) return false;
 				if (net.PrepareOnlineManager() == null) return false;
+				attempt = _attempt;
 				net.BeginOnlineHost();
 
 				var options = new SessionOptions { MaxPlayers = net.MaxPlayers }.WithRelayNetwork();
-				_session = await MultiplayerService.Instance.CreateSessionAsync(options);
-				net.SetCode(_session.Code);
+				var session = await MultiplayerService.Instance.CreateSessionAsync(options);
+				if (attempt != _attempt)
+				{
+					// The player left while the session was being made: close it instead of leaving it open on Relay.
+					Discard(session);
+					return false;
+				}
+				_session = session;
+				net.SetCode(session.Code);
 				return true;
 			}
 			catch (Exception exception)
 			{
 				Debug.LogWarning("[Net] Online host failed: " + exception.Message);
-				net.Abort(Describe(exception));
+				if (attempt == _attempt) net.Abort(Describe(exception));
 				return false;
+			}
+			finally
+			{
+				_busy = false;
 			}
 		}
 
 		/// <summary>Joins an online game by the code the host shows.</summary>
 		public static async Task<bool> JoinAsync(NetSession net, string code)
 		{
+			if (_busy) return false;
+			_busy = true;
+			var attempt = ++_attempt;
 			try
 			{
 				code = (code ?? "").Trim().ToUpperInvariant();
@@ -70,25 +90,46 @@ namespace ITKamianets.Engine.Net
 				}
 
 				await EnsureSignedIn();
+				if (attempt != _attempt) return false;
 				if (net.PrepareOnlineManager() == null) return false;
+				attempt = _attempt;
 				net.BeginOnlineJoin(code);
 
-				_session = await MultiplayerService.Instance.JoinSessionByCodeAsync(code);
+				var session = await MultiplayerService.Instance.JoinSessionByCodeAsync(code);
+				if (attempt != _attempt)
+				{
+					Discard(session);
+					return false;
+				}
+				_session = session;
 				return true;
 			}
 			catch (Exception exception)
 			{
 				Debug.LogWarning("[Net] Online join failed: " + exception.Message);
-				net.Abort(Describe(exception));
+				if (attempt == _attempt) net.Abort(Describe(exception));
 				return false;
+			}
+			finally
+			{
+				_busy = false;
 			}
 		}
 
+		/// <summary>True while an online host or join is on its way. A second one is refused until it finishes.</summary>
+		public static bool Busy => _busy;
+
 		/// <summary>Leaves or closes the online session, if there is one.</summary>
-		public static async void Close()
+		public static void Close()
 		{
+			_attempt++;
 			var session = _session;
 			_session = null;
+			Discard(session);
+		}
+
+		static async void Discard(ISession session)
+		{
 			if (session == null) return;
 			try
 			{

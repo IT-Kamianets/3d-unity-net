@@ -23,12 +23,56 @@ namespace ITKamianets.Engine.Net.Tests
 		[TestCase("1.2.3.4:0", false, "", 7777)]
 		[TestCase("1.2.3.4:abc", false, "", 7777)]
 		[TestCase("two words", false, "", 7777)]
+		[TestCase("[::1]:9000", true, "::1", 9000)]
+		[TestCase("[fe80::1]", true, "fe80::1", 7777)]
+		[TestCase("::1", true, "::1", 7777)]
+		[TestCase("[::1]:0", false, "", 7777)]
+		[TestCase("[::1]x", false, "", 7777)]
+		[TestCase("[]:7777", false, "", 7777)]
 		public void Addresses_are_read(string text, bool ok, string address, int port)
 		{
 			Assert.AreEqual(ok, NetRules.TryParseAddress(text, NetSession.DefaultPort, out var a, out var p));
 			if (!ok) return;
 			Assert.AreEqual(address, a);
 			Assert.AreEqual(port, p);
+		}
+
+		[TestCase("net.gone", true)]
+		[TestCase("net.anything", true)]
+		[TestCase("Net.gone", false)]
+		[TestCase("host.score", false)]
+		[TestCase("chat", false)]
+		[TestCase(null, false)]
+		public void Session_events_are_reserved(string name, bool reserved)
+		{
+			Assert.AreEqual(reserved, NetRules.IsReservedEvent(name));
+		}
+
+		[Test]
+		public void Players_missing_from_the_new_roster_have_left()
+		{
+			var a = new NetPlayer { Id = 0 };
+			var b = new NetPlayer { Id = 1 };
+			var c = new NetPlayer { Id = 2 };
+			var left = NetRules.Departed(new[] { a, b, c }, new[] { a, new NetPlayer { Id = 2 } });
+			Assert.AreEqual(1, left.Count);
+			Assert.AreSame(b, left[0]);
+			Assert.AreEqual(0, NetRules.Departed(new[] { a }, new[] { a, b }).Count);
+			Assert.AreEqual(1, NetRules.Departed(new[] { a }, null).Count);
+		}
+
+		[Test]
+		public void Writers_fit_long_event_payloads()
+		{
+			var payload = new string('x', 40000);
+			var size = 8 + NetRules.StringSize("big") + NetRules.StringSize(payload) + 16;
+			using (var writer = new FastBufferWriter(size, Allocator.Temp, size))
+			{
+				writer.WriteValueSafe(0UL);
+				writer.WriteValueSafe("big");
+				writer.WriteValueSafe(payload);
+				Assert.LessOrEqual(writer.Length, size);
+			}
 		}
 
 		[Test]

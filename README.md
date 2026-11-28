@@ -18,7 +18,7 @@ Offline, all of these do nothing.
 
 ### Status
 
-v0.1: direct and Relay hosting, roster, ready, start, events, poses, entities. 21 unit tests and 3 loopback play tests (host and client in one process: join, ready, start, events, poses, 40 entities in two batches, refusal of a full game, no host).
+v0.1: direct and Relay hosting, roster, ready, start, events, poses, entities. Unit tests and loopback play tests (host and client in one process: join, ready, start, events, poses, 40 entities in two batches, refusal of a full game, no host).
 
 ### Roadmap
 

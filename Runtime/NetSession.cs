@@ -101,10 +101,16 @@ namespace ITKamianets.Engine.Net
 		readonly Dictionary<string, List<Action<ulong, string>>> _handlers = new Dictionary<string, List<Action<ulong, string>>>();
 		readonly Dictionary<ulong, NetPose> _poses = new Dictionary<ulong, NetPose>();
 		readonly Dictionary<int, NetEntity> _entities = new Dictionary<int, NetEntity>();
+		// Entities the host removed, with the time. Late unreliable snapshots for them are ignored for a while.
+		readonly Dictionary<int, float> _gone = new Dictionary<int, float>();
+		/// <summary>Seconds a removed entity id stays removed on clients, so a snapshot that was already on its way does not bring it back.</summary>
+		public const float GoneSeconds = 2f;
 
 		NetworkManager _manager;
 		UnityTransport _transport;
 		bool _handlersRegistered;
+		bool _ownsManager;
+		bool _leaving;
 
 		public IReadOnlyList<NetPlayer> Players => _players;
 		public IReadOnlyDictionary<ulong, NetPose> Poses => _poses;
@@ -140,7 +146,24 @@ namespace ITKamianets.Engine.Net
 
 		void OnDestroy()
 		{
+			// Close the game and take the Netcode manager this session made with it, so nothing keeps running in the background.
+			if (Mode != NetMode.Offline) Leave();
+			if (_manager != null && _ownsManager && _manager.gameObject != null) Destroy(_manager.gameObject);
+			_manager = null;
+			_transport = null;
 			if (_instance == this) _instance = null;
+		}
+
+		void OnApplicationPause(bool paused)
+		{
+			// A phone that slept may have lost the connection without a callback: check it on the way back.
+			if (!paused) CheckAlive();
+		}
+
+		void CheckAlive()
+		{
+			if (Mode == NetMode.Offline || Connecting || _leaving) return;
+			if (_manager == null || !_manager.IsListening) Fail(Mode == NetMode.Host ? "The game stopped." : "The connection was lost.");
 		}
 
 		public NetPlayer Find(ulong id)
@@ -251,13 +274,14 @@ namespace ITKamianets.Engine.Net
 			_pending.Clear();
 			_poses.Clear();
 			_entities.Clear();
+			_gone.Clear();
 			return true;
 		}
 
 		void StartedAsHost()
 		{
 			_players.Clear();
-			_players.Add(new NetPlayer { Id = NetworkManager.ServerClientId, Name = LocalName, Colour = LocalColour, Ready = false });
+			_players.Add(new NetPlayer { Id = NetworkManager.ServerClientId, Name = CleanName(LocalName, NetworkManager.ServerClientId), Colour = LocalColour, Ready = false });
 			Connecting = false;
 			RosterChanged?.Invoke();
 		}
@@ -274,6 +298,7 @@ namespace ITKamianets.Engine.Net
 					if (Application.isPlaying) DontDestroyOnLoad(go);
 					_transport = go.AddComponent<UnityTransport>();
 					_manager = go.AddComponent<NetworkManager>();
+					_ownsManager = true;
 					_manager.NetworkConfig = new NetworkConfig
 					{
 						NetworkTransport = _transport,
@@ -307,7 +332,24 @@ namespace ITKamianets.Engine.Net
 			_manager.OnClientStarted -= RegisterHandlers;
 			_manager.OnServerStarted += RegisterHandlers;
 			_manager.OnClientStarted += RegisterHandlers;
+			_manager.OnServerStopped -= OnServerStopped;
+			_manager.OnServerStopped += OnServerStopped;
+			_manager.OnTransportFailure -= OnTransportFailure;
+			_manager.OnTransportFailure += OnTransportFailure;
 			return true;
+		}
+
+		void OnServerStopped(bool wasHost)
+		{
+			// Leave() shuts the server down on purpose; anything else means the hosted game died under us.
+			if (_leaving || Mode != NetMode.Host) return;
+			Fail("The game stopped.");
+		}
+
+		void OnTransportFailure()
+		{
+			if (_leaving || Mode == NetMode.Offline) return;
+			Fail(Mode == NetMode.Host ? "The game stopped: the network failed." : "The connection was lost.");
 		}
 
 		byte[] Hello()
@@ -320,11 +362,21 @@ namespace ITKamianets.Engine.Net
 		public void Leave()
 		{
 			var wasOnline = Mode != NetMode.Offline;
-			if (_manager != null)
+			_leaving = true;
+			try
 			{
-				_manager.OnClientConnectedCallback -= OnConnected;
-				_manager.OnClientDisconnectCallback -= OnDisconnected;
-				if (_manager.IsListening) _manager.Shutdown();
+				if (_manager != null)
+				{
+					_manager.OnClientConnectedCallback -= OnConnected;
+					_manager.OnClientDisconnectCallback -= OnDisconnected;
+					_manager.OnServerStopped -= OnServerStopped;
+					_manager.OnTransportFailure -= OnTransportFailure;
+					if (_manager.IsListening) _manager.Shutdown();
+				}
+			}
+			finally
+			{
+				_leaving = false;
 			}
 
 			NetOnline.Close();
@@ -337,6 +389,7 @@ namespace ITKamianets.Engine.Net
 			_pending.Clear();
 			_poses.Clear();
 			_entities.Clear();
+			_gone.Clear();
 			if (wasOnline) RosterChanged?.Invoke();
 		}
 
@@ -472,23 +525,29 @@ namespace ITKamianets.Engine.Net
 		/// <summary>Host only: closes the game to newcomers and tells everyone to load <paramref name="scene"/> with a shared random seed.</summary>
 		public void StartGame(string scene, int seed = 0)
 		{
-			if (Mode != NetMode.Host) return;
-			Started = true;
-			Seed = seed != 0 ? seed : UnityEngine.Random.Range(1, int.MaxValue);
-			StartScene = scene;
-			using (var writer = new FastBufferWriter(128, Allocator.Temp))
+			if (Mode != NetMode.Host || !CanSend()) return;
+			scene = scene ?? "";
+			var chosen = seed != 0 ? seed : UnityEngine.Random.Range(1, int.MaxValue);
+			var size = NetRules.StringSize(scene) + 16;
+			using (var writer = new FastBufferWriter(size, Allocator.Temp, size))
 			{
 				writer.WriteValueSafe(scene);
-				writer.WriteValueSafe(Seed);
+				writer.WriteValueSafe(chosen);
 				_manager.CustomMessagingManager.SendNamedMessageToAll(ChannelStart, writer, NetworkDelivery.ReliableSequenced);
 			}
+			// Only once the start is on its way: a failed send leaves the lobby open.
+			Seed = chosen;
+			StartScene = scene;
+			Started = true;
 			GameStarted?.Invoke(scene);
 		}
 
 		void SendRoster()
 		{
 			if (Mode != NetMode.Host || _manager == null || !_manager.IsListening) return;
-			using (var writer = new FastBufferWriter(512, Allocator.Temp))
+			var size = 16;
+			foreach (var player in _players) size += 8 + NetRules.StringSize(player.Name) + 4 + 1;
+			using (var writer = new FastBufferWriter(size, Allocator.Temp, size))
 			{
 				writer.WriteValueSafe(_players.Count);
 				foreach (var player in _players)
@@ -521,6 +580,7 @@ namespace ITKamianets.Engine.Net
 		{
 			if (Mode != NetMode.Client) return;
 			reader.ReadValueSafe(out int count);
+			var before = new List<NetPlayer>(_players);
 			_players.Clear();
 			for (var i = 0; i < count; i++)
 			{
@@ -531,7 +591,17 @@ namespace ITKamianets.Engine.Net
 				reader.ReadValueSafe(out player.Ready);
 				_players.Add(player);
 			}
+
+			// Clients learn who left from the roster: drop their poses and tell the game, as the host does.
+			var left = new List<NetPlayer>();
+			foreach (var player in NetRules.Departed(before, _players))
+			{
+				if (player.Id == LocalId) continue;
+				_poses.Remove(player.Id);
+				left.Add(player);
+			}
 			RosterChanged?.Invoke();
+			foreach (var player in left) PlayerLeft?.Invoke(player);
 		}
 
 		void OnReady(ulong sender, FastBufferReader reader)
@@ -550,9 +620,9 @@ namespace ITKamianets.Engine.Net
 			if (Mode != NetMode.Client) return;
 			reader.ReadValueSafe(out string scene);
 			reader.ReadValueSafe(out int seed);
-			Started = true;
 			Seed = seed;
 			StartScene = scene;
+			Started = true;
 			GameStarted?.Invoke(scene);
 		}
 
@@ -590,7 +660,9 @@ namespace ITKamianets.Engine.Net
 
 		void WriteEvent(ulong origin, string eventName, string payload, ulong? target, ulong except)
 		{
-			using (var writer = new FastBufferWriter(256 + (payload?.Length ?? 0) * 2, Allocator.Temp, 65000))
+			// Sized from the data: a long payload no longer overflows a fixed maximum.
+			var size = 8 + NetRules.StringSize(eventName) + NetRules.StringSize(payload) + 16;
+			using (var writer = new FastBufferWriter(size, Allocator.Temp, size))
 			{
 				writer.WriteValueSafe(origin);
 				writer.WriteValueSafe(eventName ?? "");
@@ -613,8 +685,15 @@ namespace ITKamianets.Engine.Net
 			reader.ReadValueSafe(out string eventName);
 			reader.ReadValueSafe(out string payload);
 
+			eventName = eventName ?? "";
 			if (Mode == NetMode.Host)
 			{
+				// Events named net.* belong to the session itself (net.gone removes entities). Only the host sends them.
+				if (NetRules.IsReservedEvent(eventName))
+				{
+					Debug.LogWarning("[Net] Dropped reserved event " + eventName + " from player " + sender + ".");
+					return;
+				}
 				// A client's event: the host raises it and tells the other clients. The id is the client's, not the relay's.
 				origin = sender;
 				Raise(origin, eventName, payload);
@@ -623,6 +702,8 @@ namespace ITKamianets.Engine.Net
 				return;
 			}
 
+			// Clients hear everything through the host. A reserved event relayed for another player is never genuine.
+			if (NetRules.IsReservedEvent(eventName) && (sender != NetworkManager.ServerClientId || origin != NetworkManager.ServerClientId)) return;
 			Raise(origin, eventName, payload);
 		}
 
@@ -643,7 +724,7 @@ namespace ITKamianets.Engine.Net
 
 		void WritePose(ulong origin, NetPose pose, ulong? target, ulong except)
 		{
-			using (var writer = new FastBufferWriter(64, Allocator.Temp))
+			using (var writer = new FastBufferWriter(64, Allocator.Temp, 256))
 			{
 				writer.WriteValueSafe(origin);
 				pose.Write(writer);
@@ -703,9 +784,15 @@ namespace ITKamianets.Engine.Net
 		{
 			if (Mode != NetMode.Client) return;
 			reader.ReadValueSafe(out int count);
+			var now = Time.unscaledTime;
 			for (var i = 0; i < count; i++)
 			{
 				var entity = NetEntity.Read(reader);
+				if (_gone.TryGetValue(entity.Id, out var removedAt))
+				{
+					if (now - removedAt < GoneSeconds) continue;
+					_gone.Remove(entity.Id);
+				}
 				_entities[entity.Id] = entity;
 				EntityUpdated?.Invoke(entity);
 			}
@@ -723,9 +810,10 @@ namespace ITKamianets.Engine.Net
 		{
 			On("net.gone", (origin, payload) =>
 			{
-				if (Mode == NetMode.Client && int.TryParse(payload, out var id))
+				if (Mode == NetMode.Client && origin == NetworkManager.ServerClientId && int.TryParse(payload, out var id))
 				{
 					_entities.Remove(id);
+					_gone[id] = Time.unscaledTime;
 					EntityGone?.Invoke(id);
 				}
 			});
