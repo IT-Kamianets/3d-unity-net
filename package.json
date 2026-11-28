@@ -1,6 +1,6 @@
 {
   "name": "com.itkamianets.3d-unity-net",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "displayName": "Unity Net",
   "description": "Small multiplayer layer over Netcode for GameObjects for games that build their scenes in code: host or join by IP or by an online code (Unity Relay), a roster with names and ready flags, named events, owner-published poses with interpolation, and host-published entity snapshots. No spawned network objects, no prefabs.",
   "unity": "6000.6",
@@ -8,6 +8,14 @@
     "com.unity.netcode.gameobjects": "2.9.2",
     "com.unity.services.multiplayer": "2.4.1"
   },
-  "keywords": ["multiplayer", "netcode", "relay", "lobby", "engine"],
-  "author": { "name": "IT Kamianets" }
+  "keywords": [
+    "multiplayer",
+    "netcode",
+    "relay",
+    "lobby",
+    "engine"
+  ],
+  "author": {
+    "name": "IT Kamianets"
+  }
 }

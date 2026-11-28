@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 Fixes from the November 2026 code review:
 
@@ -10,6 +10,7 @@ Fixes from the November 2026 code review:
 - Leaving while an online host or join is still being made closes the Relay session; a second host or join is refused while one runs; services are checked through `UnityServices.State`.
 - The host notices its game dying (`OnServerStopped`, `OnTransportFailure`, returning from pause). The session leaves and destroys its own NetworkManager on destroy.
 - Message writers are sized from the data; the host's own name is cleaned; `Started` is set once the start is sent. `[ipv6]:port` addresses are read.
+- Engine dependencies are declared in `package.json`, so a registry resolves the whole tree.
 
 ## 0.1.0
 
