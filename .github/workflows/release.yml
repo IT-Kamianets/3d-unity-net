@@ -23,7 +23,7 @@ jobs:
   release:
     name: Release
     runs-on: ubuntu-latest
-    if: github.repository == 'IT-Kamianets/3d-unity-net'
+    if: github.repository == 'IT-Kamianets/3d-unity-net' && github.ref == 'refs/heads/master'
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
