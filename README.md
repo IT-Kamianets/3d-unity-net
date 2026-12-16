@@ -2,6 +2,26 @@
 
 A small multiplayer layer over Netcode for GameObjects for games that build their scenes in code. No prefabs, no spawned network objects: each game keeps its own scene and uses a few messages.
 
+### Install
+
+In Unity open Window > Package Manager > + > Add package from git URL and enter the URL with the version tag:
+
+```text
+https://github.com/IT-Kamianets/3d-unity-net.git#v<version>
+```
+
+or add it to `Packages/manifest.json` of the game (pin a tag, never a branch):
+
+```json
+{
+  "dependencies": {
+    "com.itkamianets.3d-unity-net": "https://github.com/IT-Kamianets/3d-unity-net.git#v0.2.0"
+  }
+}
+```
+
+The versions are the tags `v0.2.0`, `v0.3.0` and so on, listed on the [releases page](https://github.com/IT-Kamianets/3d-unity-net/releases) with their changelog. Unity needs 6000.6 or newer.
+
 ### Logic
 
 `NetSession` is the one object a game talks to (`NetSession.Ensure()`; set `GameId`, `GameVersion`, `MaxPlayers`, `LocalName`).

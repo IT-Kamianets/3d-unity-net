@@ -3,3 +3,8 @@
 [Oo]bj/
 [Ll]ogs/
 [Uu]ser[Ss]ettings/
+
+# Release toolchain and Node
+node_modules/
+.release/node_modules/
+npm-debug.log*

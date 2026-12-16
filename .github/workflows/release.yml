@@ -1,0 +1,50 @@
+name: Release
+
+# Every push to master. With pending changesets the action opens or updates the "chore(release): publish" pull
+# request (version bump in package.json, new CHANGELOG.md section). Without them, which is the case right after that
+# pull request is merged, it runs .release/release.mjs: tag v<version> on the merged commit and a GitHub release.
+# The script skips what already exists, so a rerun ("Run workflow" on master) retries a failed release.
+on:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+concurrency: ${{ github.workflow }}-${{ github.ref }}
+
+permissions:
+  contents: write
+  pull-requests: write
+
+env:
+  NODE_VERSION: 24
+
+jobs:
+  release:
+    name: Release
+    runs-on: ubuntu-latest
+    if: github.repository == 'IT-Kamianets/3d-unity-net'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Set up Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Install the release toolchain
+        run: npm ci --prefix .release
+      - name: Create the release pull request, or tag and release
+        uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
+        with:
+          version-script: node .release/node_modules/@changesets/cli/bin.js version
+          publish-script: node .release/release.mjs
+          commit-message: 'chore(release): publish'
+          pr-title: 'chore(release): publish'
+          # .release/release.mjs creates the tag and the GitHub release itself (nothing goes to npm).
+          create-github-releases: false
+          push-git-tags: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
