@@ -4,7 +4,7 @@
 for GameObjects (and Unity Relay through the Multiplayer Services package) for games that build their scenes in
 code. No prefabs and no spawned network objects: a game keeps its own scene and exchanges a few messages. It is
 product-independent: no game rules. Namespace `ITKamianets.Engine.Net`, assembly `ITKamianets.Engine.Net` (Runtime;
-no Editor assembly). Unity 6000.6. Version in `package.json`. Dependencies: `com.unity.netcode.gameobjects`,
+no Editor assembly). Unity 6000.7. Version in `package.json`. Dependencies: `com.unity.netcode.gameobjects`,
 `com.unity.services.multiplayer`.
 
 ## Public API by file
@@ -51,7 +51,7 @@ no Editor assembly). Unity 6000.6. Version in `package.json`. Dependencies: `com
 
 CI does not run Unity (no license): C# is not compiled and `Tests/` do not run there. CI checks the changeset,
 `package.json`, the `.meta` pairs and the release step. Compile and run the Test Runner (EditMode and PlayMode,
-including the loopback tests) in Unity 6000.6 before opening a pull request and say so in it.
+including the loopback tests) in Unity 6000.7 before opening a pull request and say so in it.
 
 ## Releasing
 

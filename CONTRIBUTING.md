@@ -3,7 +3,7 @@
 ## Local setup
 
 1. Clone the repository (or embed it in a Unity project: clone it into `Packages/com.itkamianets.3d-unity-net`).
-2. Open the project in Unity 6000.6. Run the tests in Window > General > Test Runner (EditMode and PlayMode).
+2. Open the project in Unity 6000.7. Run the tests in Window > General > Test Runner (EditMode and PlayMode).
 3. `npm ci --prefix .release` (Node.js 24) installs the release toolchain. It lives in the hidden `.release`
    folder, so Unity and the package manifest never see it.
 
